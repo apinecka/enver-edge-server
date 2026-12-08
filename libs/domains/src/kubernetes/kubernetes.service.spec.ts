@@ -10,6 +10,9 @@ const mockReadNamespacedDeployment = jest.fn()
 const mockPatchNamespacedDeployment = jest.fn()
 const mockListNamespacedPod = jest.fn()
 const mockReadNamespacedPodLog = jest.fn()
+const mockListDeployments = jest.fn()
+const mockListDaemonSets = jest.fn()
+const mockReadConfigMap = jest.fn()
 
 const mockLoadFromOptions = jest.fn()
 const mockLoadFromFile = jest.fn()
@@ -37,8 +40,13 @@ jest.mock('@kubernetes/client-node', () => {
 			loadFromFile: mockLoadFromFile,
 			loadFromCluster: mockLoadFromCluster,
 			makeApiClient: jest.fn((Api: unknown) => {
-				if (Api === MockCoreV1Api) return { listNamespacedPod: mockListNamespacedPod, readNamespacedPodLog: mockReadNamespacedPodLog }
-				return { readNamespacedDeployment: mockReadNamespacedDeployment, patchNamespacedDeployment: mockPatchNamespacedDeployment }
+				if (Api === MockCoreV1Api) return { listNamespacedPod: mockListNamespacedPod, readNamespacedPodLog: mockReadNamespacedPodLog, readNamespacedConfigMap: mockReadConfigMap }
+				return {
+					readNamespacedDeployment: mockReadNamespacedDeployment,
+					patchNamespacedDeployment: mockPatchNamespacedDeployment,
+					listDeploymentForAllNamespaces: mockListDeployments,
+					listDaemonSetForAllNamespaces: mockListDaemonSets,
+				}
 			}),
 		})),
 	}
@@ -441,6 +449,79 @@ describe('KubernetesService', () => {
 
 		it('throws PodNotFoundError without pods', async () => {
 			await expect(service.getPodLogs('ns', 'web', 100)).rejects.toThrow(KubernetesTypes.PodNotFoundError)
+		})
+	})
+	describe('proxy controllers', () => {
+		const workload = (name: string, label: string, namespace = 'kube-system') => ({
+			metadata: { name, namespace, labels: { 'app.kubernetes.io/name': label } },
+			spec: {
+				selector: { matchLabels: { 'app.kubernetes.io/name': label, 'app.kubernetes.io/instance': name } },
+				template: { spec: { containers: [{ name: 'main', image: 'registry.example.com/x:v1', args: ['--configmap=$(POD_NAMESPACE)/cfg'] }] } },
+			},
+		})
+
+		it('finds ingress-nginx and Traefik controllers among Deployments and DaemonSets', async () => {
+			mockListDeployments.mockResolvedValue({ items: [workload('traefik', 'traefik'), { metadata: { name: 'other', namespace: 'x', labels: { 'app.kubernetes.io/name': 'redis' } } }] })
+			mockListDaemonSets.mockResolvedValue({ items: [workload('ingress-nginx-controller', 'ingress-nginx', 'ingress-nginx')] })
+
+			const result = await service.listProxyControllers()
+
+			expect(mockListDeployments).toHaveBeenCalledWith({ labelSelector: 'app.kubernetes.io/name in (ingress-nginx,traefik)' })
+			expect(result.unreadable).toEqual([])
+			expect(result.controllers).toEqual([
+				expect.objectContaining({ kind: 'traefik', namespace: 'kube-system', name: 'traefik', workload: 'Deployment', containerName: 'main', podSelector: 'app.kubernetes.io/name=traefik,app.kubernetes.io/instance=traefik' }),
+				expect.objectContaining({ kind: 'ingress-nginx', namespace: 'ingress-nginx', workload: 'DaemonSet', args: ['--configmap=$(POD_NAMESPACE)/cfg'] }),
+			])
+		})
+
+		it('names what the account may not list instead of failing', async () => {
+			mockListDeployments.mockResolvedValue({ items: [workload('traefik', 'traefik')] })
+			mockListDaemonSets.mockRejectedValue(makeApiException(403))
+
+			const result = await service.listProxyControllers()
+
+			expect(result.unreadable).toEqual(['k8s:daemonsets'])
+			expect(result.controllers).toHaveLength(1)
+		})
+
+		it('rethrows an error that is not a refusal', async () => {
+			mockListDeployments.mockRejectedValue(new Error('connect ECONNREFUSED'))
+			await expect(service.listProxyControllers()).rejects.toThrow('ECONNREFUSED')
+		})
+
+		it('maps a ConfigMap read to typed errors', async () => {
+			mockReadConfigMap.mockResolvedValueOnce({ data: { 'use-http2': 'false' } })
+			await expect(service.readConfigMapData('ns', 'cfg')).resolves.toEqual({ 'use-http2': 'false' })
+			mockReadConfigMap.mockRejectedValueOnce(makeApiException(403))
+			await expect(service.readConfigMapData('ns', 'cfg')).rejects.toThrow(KubernetesTypes.ResourceForbiddenError)
+			mockReadConfigMap.mockRejectedValueOnce(makeApiException(404))
+			await expect(service.readConfigMapData('ns', 'cfg')).rejects.toThrow(KubernetesTypes.ResourceNotFoundError)
+		})
+
+		it('reads the logs of running pods with timestamps and a byte limit', async () => {
+			mockListNamespacedPod.mockResolvedValue({ items: [
+				{ metadata: { name: 'a' }, status: { phase: 'Running' } },
+				{ metadata: { name: 'b' }, status: { phase: 'Pending' } },
+			] })
+			mockReadNamespacedPodLog.mockResolvedValue('line 1\nline 2')
+			const controller = (await (async () => {
+				mockListDeployments.mockResolvedValue({ items: [workload('traefik', 'traefik')] })
+				mockListDaemonSets.mockResolvedValue({ items: [] })
+				return service.listProxyControllers()
+			})()).controllers[0]
+
+			const logs = await service.readControllerLogs(controller, 3600)
+
+			expect(logs).toEqual([{ lines: ['line 1', 'line 2'], truncated: false }])
+			expect(mockReadNamespacedPodLog).toHaveBeenCalledWith(expect.objectContaining({ name: 'a', container: 'main', sinceSeconds: 3600, timestamps: true, limitBytes: KubernetesTypes.PROXY_LOG_MAX_BYTES }))
+			expect(mockReadNamespacedPodLog).toHaveBeenCalledTimes(1)
+		})
+
+		it('reports a refused pod log when no pod could be read', async () => {
+			mockListNamespacedPod.mockResolvedValue({ items: [{ metadata: { name: 'a' }, status: { phase: 'Running' } }] })
+			mockReadNamespacedPodLog.mockRejectedValue(makeApiException(403))
+			const controller: KubernetesTypes.ProxyController = { kind: 'traefik', namespace: 'kube-system', name: 't', workload: 'Deployment', image: null, args: [], containerName: null, podSelector: 'a=b' }
+			await expect(service.readControllerLogs(controller, 60)).rejects.toThrow(KubernetesTypes.ResourceForbiddenError)
 		})
 	})
 })

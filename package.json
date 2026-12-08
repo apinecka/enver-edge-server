@@ -16,7 +16,7 @@
   },
   "engines": {
     "npm": ">=11.6",
-    "node": ">=24.22.1"
+    "node": ">=26.13.1"
   },
   "dependencies": {
     "@kubernetes/client-node": "1.4.0",
@@ -34,10 +34,10 @@
     "@nestjs/cli": "11.0.24",
     "@types/dockerode": "4.0.1",
     "@types/jest": "30.0.0",
-    "@types/node": "22.19.15",
+    "@types/node": "26.6.6",
     "@types/ws": "8.18.1",
-    "@typescript-eslint/eslint-plugin": "8.57.0",
-    "@typescript-eslint/parser": "8.57.0",
+    "@typescript-eslint/eslint-plugin": "8.72.2",
+    "@typescript-eslint/parser": "8.72.2",
     "eslint": "9.39.4",
     "eslint-plugin-simple-import-sort": "12.1.1",
     "eslint-plugin-unused-imports": "4.1.4",
@@ -46,7 +46,7 @@
     "ts-jest": "29.4.15",
     "ts-loader": "9.6.2",
     "typescript": "5.9.3",
-    "typescript-eslint": "8.57.0",
+    "typescript-eslint": "8.72.2",
     "webpack": "5.106.2"
   },
   "overrides": {

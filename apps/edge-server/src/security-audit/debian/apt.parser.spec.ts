@@ -48,6 +48,25 @@ describe('AptParser', () => {
 		})
 	})
 
+	describe('parseDeferred', () => {
+		it('reads phased and kept-back packages and strips the architecture', () => {
+			const output = [
+				'Reading package lists...',
+				'The following upgrades have been deferred due to phasing:',
+				'  libc6 libc-bin:amd64',
+				'  locales',
+				'The following packages have been kept back:',
+				'  intel-microcode',
+				'0 upgraded, 0 newly installed, 0 to remove and 4 not upgraded.',
+			].join('\n')
+			expect(parser.parseDeferred(output)).toEqual(['libc6', 'libc-bin', 'locales', 'intel-microcode'])
+		})
+
+		it('is empty when nothing was held back', () => {
+			expect(parser.parseDeferred(simulation('debian-13'))).toEqual([])
+		})
+	})
+
 	describe('parsePackages', () => {
 		it('tells installed packages from removed ones and strips the architecture', () => {
 			const packages = parser.parsePackages('openssh-server\tii \t1:9.2p1-2+deb12u7\nfail2ban\trc \t1.0.2-2\nunattended-upgrades:all\tii \t2.9.1+nmu3\n')

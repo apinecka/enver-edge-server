@@ -46,12 +46,15 @@ export class BackupsService {
 			const dir = await this.backupDir(payload.backupDirPath)
 			destPath = this.resolvePath(dir, fileName)
 			await fs.mkdir(dir, { recursive: true })
-			const dest = (await fs.open(destPath, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW, 0o600)).createWriteStream()
+			const handle = await fs.open(destPath, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW, 0o600)
+			const dest = handle.createWriteStream()
 			try {
 				await this.dockerService.execToStream(payload.containerName, this.dumpCommand(), dest)
 			} catch (err) {
 				dest.destroy()
 				throw err
+			} finally {
+				await handle.close().catch(() => { /* the stream already closed it */ })
 			}
 			await this.pruneRetained(dir, payload.retentionCount)
 			send(this.resultMessage(payload, true, null, fileName))
@@ -70,13 +73,16 @@ export class BackupsService {
 	 *  Same fire-and-forget/`backup.result` shape as handleCreate. */
 	async handleRestore(payload: EdgeProtocol.BackupRestorePayload, send: (msg: unknown) => void): Promise<void> {
 		try {
-			const src = (await this.openDump(this.resolvePath(await this.backupDir(payload.backupDirPath), payload.fileName))).createReadStream()
+			const handle = await this.openDump(this.resolvePath(await this.backupDir(payload.backupDirPath), payload.fileName))
+			const src = handle.createReadStream()
 			try {
 				await this.dockerService.execFromString(payload.containerName, this.psqlCommand(), this.wipeSql())
 				await this.dockerService.execFromStream(payload.containerName, this.restoreCommand(), src)
 			} catch (err) {
 				src.destroy()
 				throw err
+			} finally {
+				await handle.close().catch(() => { /* the stream already closed it */ })
 			}
 			send(this.resultMessage(payload, true, null, payload.fileName))
 		} catch (err) {

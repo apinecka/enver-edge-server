@@ -29,6 +29,7 @@ describe('LoginsReader', () => {
 		journalReadable: true,
 		authLogReadable: null,
 		packagesHash: null,
+		proxyCursors: new Map(),
 		...overrides,
 	})
 

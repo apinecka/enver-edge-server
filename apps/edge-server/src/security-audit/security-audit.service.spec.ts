@@ -5,6 +5,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 
 import { config as mockConfig } from '../app.config'
+import { ProxyReader } from '../proxy/proxy.reader'
 import { AccountsReader } from './accounts.reader'
 import { AptParser } from './debian/apt.parser'
 import { DebianCollector } from './debian/debian.collector'
@@ -20,22 +21,25 @@ import { SecurityAuditTypes } from './security-audit.types'
 import { SshLogParser } from './ssh-log.parser'
 import { SshdConfigParser } from './sshd-config.parser'
 
+jest.mock('@enver/domains/kubernetes/kubernetes.service', () => ({ KubernetesService: class {} }))
 jest.mock('../app.config', () => ({ config: { securityAudit: { stateDir: null } } }))
 
 const FIXTURES = join(__dirname, 'fixtures')
+const EMPTY_PROXY: SecurityAudit.ProxySection = { kernel: { fileMax: null, nrOpen: null, somaxconn: null, tcpMaxSynBacklog: null, localPortRange: null }, proxies: [] }
+const mockProxy = { read: jest.fn() }
 const NOW = new Date('2026-10-31T12:00:00Z')
 const LIST_BOOTS = 'IDX BOOT ID                          FIRST ENTRY                  LAST ENTRY\n -1 0a1b2c3d4e5f60718293a4b5c6d7e8f9 Sat 2026-10-24 08:00:00 UTC Sat 2026-10-31 11:59:00 UTC\n'
 
 type Responses = Partial<Record<'dpkg' | 'installed' | 'active' | 'enabled' | 'journal' | 'tail' | 'boots' | 'apt', SecurityAuditTypes.CommandResult>>
 
-const ok = (stdout: string): SecurityAuditTypes.CommandResult => ({ stdout, exitCode: 0, truncated: false })
+const ok = (stdout: string): SecurityAuditTypes.CommandResult => ({ stdout, stderr: '', exitCode: 0, truncated: false })
 
 function makeRunner(distro: string, responses: Responses = {}) {
 	const fixture = (file: string) => readFileSync(join(FIXTURES, distro, file), 'utf8')
 	const defaults: Required<Responses> = {
 		dpkg: ok('openssh-server\tii \t1:9.2p1-2+deb12u7\nunattended-upgrades\tii \t2.9.1+nmu3\nfail2ban\tii \t1.0.2-2\n'),
-		active: { stdout: 'inactive\nactive\ninactive\n', exitCode: 3, truncated: false },
-		enabled: { stdout: 'disabled\n', exitCode: 1, truncated: false },
+		active: { stdout: 'inactive\nactive\ninactive\n', stderr: '', exitCode: 3, truncated: false },
+		enabled: { stdout: 'disabled\n', stderr: '', exitCode: 1, truncated: false },
 		journal: ok(fixture('journal.json')),
 		tail: ok(''),
 		boots: ok(LIST_BOOTS),
@@ -74,7 +78,7 @@ describe('SecurityAuditService', () => {
 		const logins = new LoginsReader(fs, runner as never, new SshLogParser(), new LoginAnalyzer())
 		const debian = new DebianCollector(
 			fs, runner as never, new SshdConfigParser(), new AptParser(), logins,
-			new NetworkReader(fs), new AccountsReader(fs), new PersistenceReader(fs), new ProcessesReader(fs),
+			new NetworkReader(fs), new AccountsReader(fs), new PersistenceReader(fs), new ProcessesReader(fs), mockProxy as unknown as ProxyReader,
 		)
 		const service = new SecurityAuditService(fs, new OsReleaseParser(), [debian])
 		service.configure({ securityAudit: true })
@@ -89,6 +93,8 @@ describe('SecurityAuditService', () => {
 	beforeEach(async () => {
 		root = await mkdtemp(join(tmpdir(), 'enver-audit-'))
 		mockConfig.securityAudit.stateDir = null
+		mockProxy.read.mockReset()
+		mockProxy.read.mockResolvedValue(EMPTY_PROXY)
 	})
 
 	afterEach(async () => {
@@ -232,7 +238,7 @@ describe('SecurityAuditService', () => {
 		})
 
 		it('keeps the other sections when one fails', async () => {
-			const runner = makeRunner('debian-12', { apt: { stdout: '', exitCode: 100, truncated: false } })
+			const runner = makeRunner('debian-12', { apt: { stdout: '', stderr: '', exitCode: 100, truncated: false } })
 			const report = reportOf(await makeService(await host('debian-12'), runner).run({ queryId: 'q', cursor: null }, NOW))
 			expect(report.updates).toBeNull()
 			expect(report.errors).toEqual([{ section: SecurityAudit.Section.updates, message: 'apt-get -s dist-upgrade exited with 100' }])
@@ -259,7 +265,7 @@ describe('SecurityAuditService', () => {
 		it('marks a run that hit the output limit as truncated, continuing from its last whole entry', async () => {
 			const stdout = readFileSync(join(FIXTURES, 'debian-12', 'journal.json'), 'utf8')
 			const cut = stdout.slice(0, stdout.lastIndexOf('\n', stdout.length - 2) + 40)
-			const runner = makeRunner('debian-12', { journal: { stdout: cut, exitCode: null, truncated: true } })
+			const runner = makeRunner('debian-12', { journal: { stdout: cut, stderr: '', exitCode: null, truncated: true } })
 			const logins = reportOf(await makeService(await host('debian-12'), runner).run({ queryId: 'q', cursor: null }, NOW)).logins
 
 			const lines = stdout.trim().split('\n')
@@ -298,7 +304,7 @@ describe('SecurityAuditService', () => {
 
 	describe('Ubuntu 24.04 with socket activation', () => {
 		it('takes the ports from ssh.socket', async () => {
-			const runner = makeRunner('ubuntu-24.04', { active: { stdout: 'active\ninactive\ninactive\n', exitCode: 3, truncated: false }, enabled: ok('enabled\n') })
+			const runner = makeRunner('ubuntu-24.04', { active: { stdout: 'active\ninactive\ninactive\n', stderr: '', exitCode: 3, truncated: false }, enabled: ok('enabled\n') })
 			const report = reportOf(await makeService(await host('ubuntu-24.04'), runner).run({ queryId: 'q', cursor: null }, NOW))
 			expect(report.ssh).toEqual(expect.objectContaining({ socketActivated: true }))
 			expect(report.ssh?.config).toEqual(expect.objectContaining({ ports: [2222], permitEmptyPasswords: 'yes' }))
@@ -336,10 +342,68 @@ describe('SecurityAuditService', () => {
 		})
 
 		it('a failing dpkg-query fails only its section', async () => {
-			const runner = makeRunner('debian-12', { installed: { stdout: '', exitCode: 2, truncated: false } })
+			const runner = makeRunner('debian-12', { installed: { stdout: '', stderr: '', exitCode: 2, truncated: false } })
 			const report = reportOf(await makeService(await host('debian-12'), runner).run({ queryId: 'q', cursor: null }, NOW))
 			expect(report.packages).toBeNull()
 			expect(report.errors).toEqual([{ section: SecurityAudit.Section.packages, message: 'dpkg-query exited with 2' }])
+		})
+	})
+
+	describe('proxy section', () => {
+		const HOST_CURSOR = 'nginx-log:1234:5678'
+
+		it('collects it and passes back the valid cursors of the previous report, dropping the rest', async () => {
+			const service = makeService(await host('debian-12'), makeRunner('debian-12'))
+			const report = reportOf(await service.run({
+				queryId: 'q',
+				cursor: null,
+				proxyCursors: [
+					{ key: 'host:nginx', cursor: HOST_CURSOR },
+					{ key: 'k8s:kube-system/traefik', cursor: 'k8s-log:2026-10-31T11:00:00.000Z' },
+					{ key: 'k8s:a/b', cursor: 'k8s-log:yesterday' },
+					{ key: 'k8s:a/c', cursor: '$(reboot)' },
+				],
+			}, NOW))
+
+			expect(report.proxy).toEqual(EMPTY_PROXY)
+			expect(mockProxy.read).toHaveBeenCalledWith(new Map([['host:nginx', HOST_CURSOR], ['k8s:kube-system/traefik', 'k8s-log:2026-10-31T11:00:00.000Z']]), NOW)
+		})
+
+		it('treats a missing or malformed cursor list as no cursors', async () => {
+			const service = makeService(await host('debian-12'), makeRunner('debian-12'))
+			await service.run({ queryId: 'a', cursor: null }, NOW)
+			await service.run({ queryId: 'b', cursor: null, proxyCursors: 'x' as never }, NOW)
+			expect(mockProxy.read).toHaveBeenNthCalledWith(1, new Map(), NOW)
+			expect(mockProxy.read).toHaveBeenNthCalledWith(2, new Map(), NOW)
+		})
+
+		it('a failing section is null with its error, and leaves the rest of the report', async () => {
+			mockProxy.read.mockRejectedValue(new Error('/proc has no processes to read'))
+			const result = await makeService(await host('debian-12'), makeRunner('debian-12')).run({ queryId: 'q', cursor: null }, NOW)
+			const report = reportOf(result)
+			expect(result.status).toBe('partial')
+			expect(report.proxy).toBeNull()
+			expect(report.errors).toContainEqual({ section: SecurityAudit.Section.proxy, message: '/proc has no processes to read' })
+			expect(report.os).not.toBeNull()
+		})
+
+		it('cuts what it carries to the limits', async () => {
+			const info = (key: string): SecurityAudit.ProxyInfo => ({
+				key, kind: 'nginx' as never, source: 'host', version: 'v'.repeat(500), workerProcesses: 1, workerConnections: 1, workerRlimitNofile: null, fdLimit: null, capacity: 1,
+				http2: { enabled: null, servers: Array.from({ length: 150 }, (_, i) => ({ names: Array.from({ length: 80 }, () => 'n'.repeat(200)), listen: '443 ssl', file: `/etc/nginx/${i}.conf`, line: 1, http2: false })) },
+				errors: null,
+				unreadableFiles: Array.from({ length: 40 }, (_, i) => `/etc/nginx/${i}`),
+			})
+			mockProxy.read.mockResolvedValue({ ...EMPTY_PROXY, proxies: Array.from({ length: 12 }, (_, i) => info(`k8s:a/${i}`)) })
+
+			const proxy = reportOf(await makeService(await host('debian-12'), makeRunner('debian-12')).run({ queryId: 'q', cursor: null }, NOW)).proxy
+
+			expect(proxy?.proxies).toHaveLength(SecurityAudit.LIMITS.proxies)
+			expect(proxy?.proxies[0].version).toHaveLength(SecurityAudit.LIMITS.shortString)
+			expect(proxy?.proxies[0].http2.servers).toHaveLength(SecurityAudit.LIMITS.proxyServers)
+			expect(proxy?.proxies[0].http2.servers[0].names).toHaveLength(SecurityAudit.LIMITS.listItems)
+			expect(proxy?.proxies[0].http2.servers[0].names[0]).toHaveLength(SecurityAudit.LIMITS.shortString)
+			expect(proxy?.proxies[0].unreadableFiles).toHaveLength(SecurityAudit.LIMITS.unreadableFiles)
 		})
 	})
 

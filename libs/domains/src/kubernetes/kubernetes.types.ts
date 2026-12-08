@@ -106,6 +106,40 @@ export namespace KubernetesTypes {
 		problem: string | null
 	}
 
+	export type ProxyControllerKind = 'ingress-nginx' | 'traefik'
+
+	/** An ingress controller as its Deployment or DaemonSet describes it. */
+	export interface ProxyController {
+		kind: ProxyControllerKind
+		namespace: string
+		name: string
+		workload: 'Deployment' | 'DaemonSet'
+		image: string | null
+		args: string[]
+		containerName: string | null
+		/** `labelSelector` that finds the controller's pods. */
+		podSelector: string
+	}
+
+	export interface ProxyControllerList {
+		controllers: ProxyController[]
+		/** What the account may not read, as `k8s:<resource>`. */
+		unreadable: string[]
+	}
+
+	export interface PodLog {
+		lines: string[]
+		/** The server stopped at `limitBytes`. */
+		truncated: boolean
+	}
+
+	export const PROXY_CONTROLLER_LABEL = 'app.kubernetes.io/name'
+	export const PROXY_CONTROLLER_KINDS: readonly ProxyControllerKind[] = ['ingress-nginx', 'traefik']
+	export const PROXY_LOG_MAX_PODS = 10
+	export const PROXY_LOG_MAX_BYTES = 4 * 1024 * 1024
+
+	export class ResourceForbiddenError extends Error { public code = 'resource_forbidden' }
+	export class ResourceNotFoundError extends Error { public code = 'resource_not_found' }
 	export class DeploymentNotFoundError extends Error { public code = 'deployment_not_found' }
 	export class PodNotFoundError extends Error { public code = 'pod_not_found' }
 	export class InvalidResourceNameError extends Error { public code = 'invalid_resource_name' }

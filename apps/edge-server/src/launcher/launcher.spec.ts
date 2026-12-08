@@ -70,7 +70,7 @@ describe('Launcher', () => {
 		mockDeps.exists.mockImplementation((path: string) => [...installed].some((v) => path.startsWith(`${HOME}/versions/${v}/`)))
 		mockDeps.setTimeout.mockImplementation((fn: () => void, ms: number) => {
 			timers.push({ fn, ms })
-			return timers.length as unknown as ReturnType<typeof setTimeout>
+			return timers.length
 		})
 	})
 

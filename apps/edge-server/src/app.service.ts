@@ -10,6 +10,7 @@ import { HostDirsService } from './host-dirs/host-dirs.service'
 import { InstanceLocator } from './instance-locator'
 import { JobProcessorService } from './job-processor/job-processor.service'
 import { MetricsService } from './metrics/metrics.service'
+import { ConnectionsSampler } from './proxy/connections.sampler'
 import { SecurityAuditService } from './security-audit/security-audit.service'
 import { SelfUpdateService } from './self-update/self-update.service'
 import { SettingsClient } from './settings-client'
@@ -44,6 +45,7 @@ export class AppService implements OnApplicationBootstrap, OnApplicationShutdown
 		private instance: InstanceLocator,
 		private hostDirs: HostDirsService,
 		private securityAudit: SecurityAuditService,
+		private connectionsSampler: ConnectionsSampler,
 	) {}
 
 	onApplicationBootstrap() {
@@ -81,7 +83,8 @@ export class AppService implements OnApplicationBootstrap, OnApplicationShutdown
 	private async reportMetrics(): Promise<void> {
 		if (this.ws?.readyState !== WebSocket.OPEN) return
 		const dockerDisk = await this.dockerService.getDiskUsage().catch((): EdgeProtocol.DiskUsage | null => null)
-		const payload = { ...this.metricsService.collect(), dockerDisk }
+		const connections = await this.connectionsSampler.sample().catch((): EdgeProtocol.ConnectionsSample | null => null)
+		const payload = { ...this.metricsService.collect(), dockerDisk, connections }
 		if (this.ws?.readyState !== WebSocket.OPEN) return
 		this.ws.send(JSON.stringify({ type: 'metrics.report', payload } satisfies EdgeProtocol.MetricsReportMessage))
 	}

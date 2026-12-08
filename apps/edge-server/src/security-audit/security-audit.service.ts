@@ -35,13 +35,13 @@ export class SecurityAuditService {
 		this.running = true
 		try {
 			const packagesHash = typeof payload.packagesHash === 'string' && SecurityAudit.HASH_REGEX.test(payload.packagesHash) ? payload.packagesHash : null
-			return await this.audit(payload.cursor, packagesHash, now)
+			return await this.audit(payload.cursor, packagesHash, this.proxyCursors(payload.proxyCursors), now)
 		} finally {
 			this.running = false
 		}
 	}
 
-	private async audit(cursor: string | null, packagesHash: string | null, now: Date): Promise<SecurityAudit.Result> {
+	private async audit(cursor: string | null, packagesHash: string | null, proxyCursors: Map<string, string>, now: Date): Promise<SecurityAudit.Result> {
 		const release = await this.readOsRelease()
 		const collector = process.platform === 'linux' && release ? this.collectors.find((c) => c.supports(release)) : undefined
 		if (!collector || !release) {
@@ -59,6 +59,7 @@ export class SecurityAuditService {
 			journalReadable: await this.journalReadable(),
 			authLogReadable: authLogExists ? await this.fs.canRead(SecurityAuditTypes.AUTH_LOG) : null,
 			packagesHash,
+			proxyCursors,
 		}
 		const collected = await collector.collect(context)
 		await sources.save(now).catch((err: unknown) => this.logger.warn({ err }, 'Could not save the security audit state'))
@@ -83,11 +84,22 @@ export class SecurityAuditService {
 			sudo: collected.sudo,
 			firewall: collected.firewall,
 			packages: collected.packages,
+			proxy: collected.proxy,
 			permissions,
 			errors: collected.errors,
 		}
 		const partial = report.errors.length > 0 || permissions.missingGroups.length > 0 || permissions.unreadableFiles.length > 0 || !permissions.stateDirectory
 		return { status: partial ? 'partial' : 'ok', report: this.limit(report) }
+	}
+
+	/** A cursor that doesn't fit its pattern is dropped, which reads that proxy's initial window. */
+	private proxyCursors(cursors: SecurityAudit.JobPayload['proxyCursors']): Map<string, string> {
+		const valid = new Map<string, string>()
+		if (!Array.isArray(cursors)) return valid
+		for (const entry of cursors.slice(0, SecurityAudit.LIMITS.proxies)) {
+			if (typeof entry?.key === 'string' && entry.key.length <= SecurityAudit.LIMITS.string && SecurityAudit.isValidProxyCursor(entry.cursor)) valid.set(entry.key, entry.cursor)
+		}
+		return valid
 	}
 
 	private async readOsRelease(): Promise<SecurityAuditTypes.OsRelease | null> {
@@ -144,7 +156,7 @@ export class SecurityAuditService {
 		const packages = (values: SecurityAudit.PackageUpdate[]) => values.slice(0, LIMITS.packages).map((p) => ({
 			name: s(p.name), installedVersion: sn(p.installedVersion), candidateVersion: s(p.candidateVersion),
 		}))
-		const { os, ssh, logins, updates, ports, accounts, persistence, processes, sudo, packages: installed, permissions } = report
+		const { os, ssh, logins, updates, ports, accounts, persistence, processes, sudo, packages: installed, proxy, permissions } = report
 		const topUsernames = (values: { username: string; count: number }[]) => values.slice(0, LIMITS.topUsernames).map((u) => ({ ...u, username: short(u.username) }))
 		return {
 			...report,
@@ -208,6 +220,26 @@ export class SecurityAuditService {
 				...installed,
 				list: installed.list && installed.list.slice(0, LIMITS.installedPackages).map((p) => ({
 					name: s(p.name), version: s(p.version), arch: short(p.arch), source: sn(p.source), sourceVersion: sn(p.sourceVersion),
+				})),
+			},
+			proxy: proxy && {
+				kernel: proxy.kernel,
+				proxies: proxy.proxies.slice(0, LIMITS.proxies).map((p) => ({
+					...p,
+					key: s(p.key),
+					version: this.clip(p.version, LIMITS.shortString),
+					http2: {
+						enabled: p.http2.enabled,
+						servers: p.http2.servers.slice(0, LIMITS.proxyServers).map((server) => ({
+							names: list(server.names),
+							listen: s(server.listen),
+							file: s(server.file),
+							line: server.line,
+							http2: server.http2,
+						})),
+					},
+					errors: p.errors && { ...p.errors, cursor: sn(p.errors.cursor) },
+					unreadableFiles: p.unreadableFiles.slice(0, LIMITS.unreadableFiles).map(s),
 				})),
 			},
 			permissions: { ...permissions, unreadableFiles: permissions.unreadableFiles.slice(0, LIMITS.unreadableFiles).map(s) },

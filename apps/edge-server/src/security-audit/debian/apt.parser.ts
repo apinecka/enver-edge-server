@@ -19,6 +19,24 @@ export class AptParser {
 		return upgrades
 	}
 
+	/** The packages `apt-get -s dist-upgrade` didn't upgrade: the indented names under "The following upgrades
+	 *  have been deferred due to phasing:" and "The following packages have been kept back:". */
+	parseDeferred(stdout: string): string[] {
+		const names = new Set<string>()
+		let inBlock = false
+		for (const line of stdout.split('\n')) {
+			if (/^The following (upgrades have been deferred due to phasing|packages have been kept back):/.test(line)) {
+				inBlock = true
+				continue
+			}
+			if (!inBlock) continue
+			if (/^\s+\S/.test(line)) {
+				for (const token of line.trim().split(/\s+/)) names.add(token.replace(/:.*$/, ''))
+			} else inBlock = false
+		}
+		return [...names].slice(0, SecurityAudit.LIMITS.packages)
+	}
+
 	/** `dpkg-query -W -f '${Package}\t${db:Status-Abbrev}\t${Version}\n'`. */
 	parsePackages(stdout: string): Map<string, DebianTypes.InstalledPackage> {
 		const packages = new Map<string, DebianTypes.InstalledPackage>()

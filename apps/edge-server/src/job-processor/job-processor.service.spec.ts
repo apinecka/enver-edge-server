@@ -784,7 +784,7 @@ describe('JobProcessorService', () => {
 
 	describe('watch list after an environment rename', () => {
 		function makeSpec(overrides?: Partial<EdgeProtocol.DesiredStateServiceSpec>): EdgeProtocol.DesiredStateServiceSpec {
-			return { ...makeActionPayload(), desiredState: 'running', ...overrides } as EdgeProtocol.DesiredStateServiceSpec
+			return { ...makeActionPayload(), desiredState: 'running', ...overrides }
 		}
 
 		async function watchOldName(): Promise<void> {
@@ -829,7 +829,7 @@ describe('JobProcessorService', () => {
 		beforeEach(() => {
 			jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] })
 			jest.setSystemTime(new Date('2026-01-01T00:00:00Z'))
-			service.syncDesiredStates([{ ...makeActionPayload(), desiredState: 'running' } as EdgeProtocol.DesiredStateServiceSpec])
+			service.syncDesiredStates([{ ...makeActionPayload(), desiredState: 'running' }])
 			mockDockerService.pullImage.mockRejectedValue(new Error('429 Too Many Requests'))
 		})
 

@@ -3,6 +3,7 @@ import { Injectable } from '@nestjs/common'
 import { createHash } from 'crypto'
 import * as os from 'os'
 
+import { ProxyReader } from '../../proxy/proxy.reader'
 import { AccountsReader } from '../accounts.reader'
 import { CommandRunner } from '../command-runner'
 import { HostFs } from '../host-fs'
@@ -30,6 +31,7 @@ export class DebianCollector implements SecurityAuditTypes.Collector {
 		private readonly accounts: AccountsReader,
 		private readonly persistence: PersistenceReader,
 		private readonly processes: ProcessesReader,
+		private readonly proxy: ProxyReader,
 	) {}
 
 	supports(release: SecurityAuditTypes.OsRelease): boolean {
@@ -53,7 +55,7 @@ export class DebianCollector implements SecurityAuditTypes.Collector {
 
 		const packages = await this.packages().catch(() => new Map<string, DebianTypes.InstalledPackage>())
 		const sshdConfig = await this.sshdConfig.read(this.fs)
-		const [osSection, ssh, auth, updates, ports, accounts, persistence, processes, firewall, installed] = await Promise.all([
+		const [osSection, ssh, auth, updates, ports, accounts, persistence, processes, firewall, installed, proxy] = await Promise.all([
 			section(SecurityAudit.Section.os, () => this.os(context.os, packages)),
 			section(SecurityAudit.Section.ssh, () => this.ssh(packages, sshdConfig)),
 			section(SecurityAudit.Section.logins, () => this.logins.read(context, SecurityAuditTypes.AUTH_LOG)),
@@ -64,6 +66,7 @@ export class DebianCollector implements SecurityAuditTypes.Collector {
 			section(SecurityAudit.Section.processes, () => this.processes.read()),
 			section(SecurityAudit.Section.firewall, () => this.network.firewall()),
 			section(SecurityAudit.Section.packages, () => this.installedPackages(context.packagesHash)),
+			section(SecurityAudit.Section.proxy, () => this.proxy.read(context.proxyCursors, context.now)),
 		])
 		// sudo's failures come from the same read as the logins
 		const loginsError = errors.find((e) => e.section === SecurityAudit.Section.logins)
@@ -80,6 +83,7 @@ export class DebianCollector implements SecurityAuditTypes.Collector {
 			sudo: auth?.sudo ?? null,
 			firewall,
 			packages: installed,
+			proxy,
 			errors,
 			sshdConfigReadable: sshdConfig.readFiles.includes(SecurityAuditTypes.SSHD_CONFIG),
 			unreadableFiles: sshdConfig.unreadableFiles,
@@ -203,6 +207,7 @@ export class DebianCollector implements SecurityAuditTypes.Collector {
 		const stamp = await this.fs.statIfPossible(SecurityAuditTypes.APT_UPDATE_STAMP) ?? await this.fs.statIfPossible(SecurityAuditTypes.APT_LISTS)
 		return {
 			...upgrades,
+			deferred: this.apt.parseDeferred(result.stdout),
 			counts: {
 				security: upgrades.security.length,
 				esmInfra: upgrades.esmInfra.length,

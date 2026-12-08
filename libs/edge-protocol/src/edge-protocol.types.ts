@@ -364,6 +364,47 @@ export namespace EdgeProtocol {
 		/** The filesystem holding Docker's images and containers; absent from older agents, null when
 		 *  Docker isn't reachable or no running container could tell. */
 		dockerDisk?: DiskUsage | null
+		/** Connection capacity of the reverse proxy and the host's file handles; absent from older
+		 *  agents, null on a host whose `/proc` can't be read (macOS included). */
+		connections?: ConnectionsSample | null
+	}
+
+	/** Reverse proxies the agent knows: nginx on the host (Docker-mode servers), and on Kubernetes
+	 *  ingress-nginx and Traefik. */
+	export enum ProxyKind {
+		nginx = 'nginx',
+		ingressNginx = 'ingress-nginx',
+		traefik = 'traefik',
+	}
+
+	export enum ProxyScope {
+		host = 'host',
+		container = 'container',
+		pod = 'pod',
+	}
+
+	export type ConnectionsSample = {
+		fileHandles: { allocated: number; max: number } | null
+		/** At most `SecurityAudit.LIMITS.proxies`. */
+		proxies: ProxySample[]
+	}
+
+	export type ProxySample = {
+		kind: ProxyKind
+		scope: ProxyScope
+		/** Worker processes found (Traefik: one per process). */
+		processes: number
+		/** Soft `nofile` limit of a worker. */
+		fdLimit: number | null
+		/** Connections the proxy can hold; null when its inputs are unknown. nginx counts two descriptors
+		 *  per proxied request, so the clients it serves are half of it. */
+		capacity: number | null
+		/** ESTABLISHED sockets on the proxy's listening ports in its network namespace. */
+		activeConnections: number | null
+		/** Growth of `TcpExt ListenOverflows` / `ListenDrops` in its network namespace since the previous
+		 *  sample; null for the first sample and after a counter reset. */
+		listenOverflows: number | null
+		listenDrops: number | null
 	}
 
 	export type DiskUsage = {

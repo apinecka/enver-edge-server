@@ -84,7 +84,7 @@ describe('SelfUpdateService', () => {
 			const route = routes[url.replace(API, '')]
 			return Promise.resolve(route ? route() : response(null, 404))
 		})
-		global.fetch = fetchMock as unknown as typeof fetch
+		global.fetch = fetchMock
 
 		// dpkg-deb -x lays the package out like a fresh install would.
 		mockExecFile.mockImplementation((cmd: string, args: string[], ...rest: unknown[]) => {

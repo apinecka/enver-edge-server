@@ -9,10 +9,13 @@ export namespace SecurityAuditTypes {
 		dpkgQuery = 'dpkg-query',
 		journalctl = 'journalctl',
 		systemctl = 'systemctl',
+		nginx = 'nginx',
 	}
 
 	/** Absolute paths only, never `PATH`; `/bin` for a Debian 11 without merged `/usr`. */
 	export const PROGRAM_DIRS = ['/usr/bin', '/bin']
+	/** Where a program lives when that isn't `PROGRAM_DIRS`: nginx is in the system administrator's `sbin`. */
+	export const PROGRAM_DIRS_BY_PROGRAM: Partial<Record<Program, string[]>> = { [Program.nginx]: ['/usr/sbin', '/sbin', '/usr/bin'] }
 
 	export interface CommandOptions {
 		timeoutMs: number
@@ -21,6 +24,8 @@ export namespace SecurityAuditTypes {
 
 	export interface CommandResult {
 		stdout: string
+		/** Some programs print to it what they would print to stdout (`nginx -v`). */
+		stderr: string
 		exitCode: number | null
 		/** The output hit `maxBytes`; `stdout` holds what came before. */
 		truncated: boolean
@@ -211,6 +216,8 @@ export namespace SecurityAuditTypes {
 		authLogReadable: boolean | null
 		/** The hash of the package list the api holds; the list is sent only when it differs. */
 		packagesHash: string | null
+		/** The previous report's proxy cursors by `ProxyInfo.key`, validated. */
+		proxyCursors: Map<string, string>
 	}
 
 	export interface Collected {
@@ -225,6 +232,7 @@ export namespace SecurityAuditTypes {
 		sudo: SecurityAudit.SudoSection | null
 		firewall: SecurityAudit.FirewallSection | null
 		packages: SecurityAudit.PackagesSection | null
+		proxy: SecurityAudit.ProxySection | null
 		errors: SecurityAudit.Report['errors']
 		sshdConfigReadable: boolean
 		unreadableFiles: string[]

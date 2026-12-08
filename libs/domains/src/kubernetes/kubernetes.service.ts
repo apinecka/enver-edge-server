@@ -1,4 +1,4 @@
-import { ApiException, AppsV1Api, CoreV1Api, KubeConfig, KubernetesObject, KubernetesObjectApi, PatchStrategy, V1Deployment, V1Ingress, V1IngressRule, V1Namespace, V1NetworkPolicy, V1PersistentVolumeClaim, V1Pod, V1PodDisruptionBudget, V1Secret, V1Service } from '@kubernetes/client-node'
+import { ApiException, AppsV1Api, CoreV1Api, KubeConfig, KubernetesObject, KubernetesObjectApi, PatchStrategy, V1DaemonSet, V1Deployment, V1Ingress, V1IngressRule, V1Namespace, V1NetworkPolicy, V1PersistentVolumeClaim, V1Pod, V1PodDisruptionBudget, V1Secret, V1Service } from '@kubernetes/client-node'
 import { Injectable } from '@nestjs/common'
 import { createHash } from 'crypto'
 
@@ -11,6 +11,7 @@ export class KubernetesService {
 	private objectApi!: KubernetesObjectApi
 	private ingressClassName?: string
 	private certIssuerName?: string
+	private configured = false
 
 	constructor(options: KubernetesTypes.Options) {
 		this.reconfigure(options)
@@ -39,6 +40,12 @@ export class KubernetesService {
 		this.objectApi = KubernetesObjectApi.makeApiClient(kc)
 		this.ingressClassName = options.ingressClassName || undefined
 		this.certIssuerName = options.certIssuerName || undefined
+		this.configured = Boolean((options.apiUrl && options.token) || options.kubeconfigPath || process.env.KUBERNETES_SERVICE_HOST)
+	}
+
+	/** Whether a cluster connection is set up at all; without one every call would fail on connecting. */
+	isConfigured(): boolean {
+		return this.configured
 	}
 
 	/** The settings ask for the PEM certificate, while KubeConfig's caData is the base64 form found in
@@ -187,6 +194,98 @@ export class KubernetesService {
 
 		const log = await this.coreApi.readNamespacedPodLog({ name: pod.metadata.name, namespace, tailLines })
 		return log.split('\n').filter((line) => line.length > 0)
+	}
+
+	/** The ingress-nginx and Traefik controllers of the cluster, found by their `app.kubernetes.io/name`
+	 *  label on Deployments and DaemonSets of any namespace. What the account may not list is named in
+	 *  `unreadable` instead of failing the whole call. */
+	async listProxyControllers(): Promise<KubernetesTypes.ProxyControllerList> {
+		const labelSelector = `${KubernetesTypes.PROXY_CONTROLLER_LABEL} in (${KubernetesTypes.PROXY_CONTROLLER_KINDS.join(',')})`
+		const controllers: KubernetesTypes.ProxyController[] = []
+		const unreadable: string[] = []
+		const workloads: Array<['Deployment' | 'DaemonSet', string, () => Promise<Array<V1Deployment | V1DaemonSet>>]> = [
+			['Deployment', 'k8s:deployments', async () => (await this.appsApi.listDeploymentForAllNamespaces({ labelSelector })).items],
+			['DaemonSet', 'k8s:daemonsets', async () => (await this.appsApi.listDaemonSetForAllNamespaces({ labelSelector })).items],
+		]
+		for (const [workload, resource, list] of workloads) {
+			try {
+				for (const item of await list()) {
+					const controller = this.toProxyController(workload, item)
+					if (controller) controllers.push(controller)
+				}
+			} catch (err) {
+				if (err instanceof ApiException && (err.code === 401 || err.code === 403 || err.code === 404)) unreadable.push(resource)
+				else throw err
+			}
+		}
+		return { controllers, unreadable }
+	}
+
+	private toProxyController(workload: 'Deployment' | 'DaemonSet', item: V1Deployment | V1DaemonSet): KubernetesTypes.ProxyController | null {
+		const kind = KubernetesTypes.PROXY_CONTROLLER_KINDS.find((k) => k === item.metadata?.labels?.[KubernetesTypes.PROXY_CONTROLLER_LABEL])
+		const namespace = item.metadata?.namespace
+		const name = item.metadata?.name
+		const matchLabels = item.spec?.selector?.matchLabels
+		if (!kind || !namespace || !name || !matchLabels || Object.keys(matchLabels).length === 0) return null
+		const container = item.spec?.template?.spec?.containers?.[0]
+		return {
+			kind,
+			namespace,
+			name,
+			workload,
+			image: container?.image ?? null,
+			args: container?.args ?? [],
+			containerName: container?.name ?? null,
+			podSelector: Object.entries(matchLabels).map(([k, v]) => `${k}=${v}`).join(','),
+		}
+	}
+
+	/** A ConfigMap's data; throws `ResourceForbiddenError` or `ResourceNotFoundError` instead of a raw API error. */
+	async readConfigMapData(namespace: string, name: string): Promise<Record<string, string>> {
+		try {
+			return (await this.coreApi.readNamespacedConfigMap({ name, namespace })).data ?? {}
+		} catch (err) {
+			throw this.toReadError(err)
+		}
+	}
+
+	/** The logs of up to `PROXY_LOG_MAX_PODS` running pods of a controller, with their timestamps, from
+	 *  `sinceSeconds` ago. A pod whose log can't be read is skipped, unless none may be read. */
+	async readControllerLogs(controller: KubernetesTypes.ProxyController, sinceSeconds: number): Promise<KubernetesTypes.PodLog[]> {
+		let pods: V1Pod[]
+		try {
+			pods = (await this.coreApi.listNamespacedPod({ namespace: controller.namespace, labelSelector: controller.podSelector })).items
+		} catch (err) {
+			throw this.toReadError(err)
+		}
+		const running = pods.filter((p) => p.status?.phase === 'Running' && p.metadata?.name).slice(0, KubernetesTypes.PROXY_LOG_MAX_PODS)
+		const logs: KubernetesTypes.PodLog[] = []
+		let forbidden: unknown = null
+		for (const pod of running) {
+			try {
+				const text = await this.coreApi.readNamespacedPodLog({
+					name: pod.metadata?.name ?? '',
+					namespace: controller.namespace,
+					container: controller.containerName ?? undefined,
+					sinceSeconds,
+					timestamps: true,
+					limitBytes: KubernetesTypes.PROXY_LOG_MAX_BYTES,
+				})
+				logs.push({ lines: text.split('\n'), truncated: Buffer.byteLength(text) >= KubernetesTypes.PROXY_LOG_MAX_BYTES })
+			} catch (err) {
+				if (err instanceof ApiException && (err.code === 401 || err.code === 403)) forbidden = err
+			}
+		}
+		if (logs.length === 0 && forbidden) throw this.toReadError(forbidden)
+		return logs
+	}
+
+	private toReadError(err: unknown): unknown {
+		if (err instanceof ApiException) {
+			if (err.code === 401 || err.code === 403) return new KubernetesTypes.ResourceForbiddenError()
+			if (err.code === 404) return new KubernetesTypes.ResourceNotFoundError()
+		}
+		return err
 	}
 
 	/** Server-side apply under one field manager: a field the previous apply set and this one omits

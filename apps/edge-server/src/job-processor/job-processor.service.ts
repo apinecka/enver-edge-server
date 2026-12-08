@@ -147,7 +147,7 @@ export class JobProcessorService {
 	private extractErrorMessage(err: unknown): string {
 		if (err && typeof err === 'object' && 'body' in err) {
 			const body = (err as { body?: unknown }).body
-			if (body && typeof body === 'object' && 'message' in body && typeof (body as { message: unknown }).message === 'string') {
+			if (body && typeof body === 'object' && 'message' in body && typeof body.message === 'string') {
 				return (body as { message: string }).message
 			}
 		}

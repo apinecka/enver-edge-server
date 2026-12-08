@@ -1,3 +1,5 @@
+import type { EdgeProtocol } from '../edge-protocol.types'
+
 /** The host security audit an edge server runs on request (`security.audit` job) and reports back
  *  (`security.audit.response`). Only Linux hosts of a supported distribution family are audited; the
  *  agent stays unprivileged and reads only what its groups allow, so every section may be partial.
@@ -8,6 +10,10 @@ export namespace SecurityAudit {
 	export const JOURNAL_CURSOR_REGEX = /^s=[0-9a-f]{32};i=[0-9a-f]{1,16};b=[0-9a-f]{32};m=[0-9a-f]{1,16};t=[0-9a-f]{1,16};x=[0-9a-f]{1,16}$/
 	/** A position in `/var/log/auth.log` (`auth-log:<inode>:<byte offset>`), for hosts without a readable journal. */
 	export const AUTH_LOG_CURSOR_REGEX = /^auth-log:[0-9]{1,20}:[0-9]{1,20}$/
+	/** A position in an nginx error log (`nginx-log:<inode>:<byte offset>`). */
+	export const NGINX_LOG_CURSOR_REGEX = /^nginx-log:[0-9]{1,20}:[0-9]{1,20}$/
+	/** The time a Kubernetes pod log was read up to (`k8s-log:<RFC 3339 UTC>`), the next read's `sinceTime`. */
+	export const K8S_LOG_CURSOR_REGEX = /^k8s-log:\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$/
 	export const CURSOR_MAX_LENGTH = 256
 
 	/** Without a cursor (the first run, or one the agent can't use) the logins of this many hours are read. */
@@ -34,6 +40,8 @@ export namespace SecurityAudit {
 		/** Installed packages in the `packages` section; a host with more sends the first ones by name. */
 		installedPackages: 10_000,
 		unreadableFiles: 20,
+		proxies: 8,
+		proxyServers: 100,
 		errors: 20,
 		shortString: 64,
 		string: 256,
@@ -42,6 +50,11 @@ export namespace SecurityAudit {
 	export function isValidCursor(cursor: unknown): cursor is string {
 		return typeof cursor === 'string' && cursor.length <= CURSOR_MAX_LENGTH
 			&& (JOURNAL_CURSOR_REGEX.test(cursor) || AUTH_LOG_CURSOR_REGEX.test(cursor))
+	}
+
+	export function isValidProxyCursor(cursor: unknown): cursor is string {
+		return typeof cursor === 'string' && cursor.length <= CURSOR_MAX_LENGTH
+			&& (NGINX_LOG_CURSOR_REGEX.test(cursor) || K8S_LOG_CURSOR_REGEX.test(cursor))
 	}
 
 	export enum DistroFamily {
@@ -79,6 +92,7 @@ export namespace SecurityAudit {
 		sudo = 'sudo',
 		firewall = 'firewall',
 		packages = 'packages',
+		proxy = 'proxy',
 	}
 
 	/** Groups whose members can become root: `sudo`/`admin`/`wheel` through sudo, `docker` through the
@@ -98,7 +112,12 @@ export namespace SecurityAudit {
 		/** The `packages.hash` of the list the api holds. The agent sends the list only when its own hash
 		 *  differs; absent (an older api) or null asks for it. */
 		packagesHash?: string | null
+		/** The `proxy.proxies[].errors.cursor` of the previous report, by `ProxyInfo.key`; absent (an older
+		 *  api) or null reads the initial window. */
+		proxyCursors?: ProxyCursor[] | null
 	}
+
+	export type ProxyCursor = { key: string; cursor: string }
 
 	export interface OsSection {
 		/** `ID` and `VERSION_ID` from `/etc/os-release`. */
@@ -208,6 +227,9 @@ export namespace SecurityAudit {
 		esmInfra: PackageUpdate[]
 		esmApps: PackageUpdate[]
 		regular: PackageUpdate[]
+		/** Packages apt left out of the simulated upgrade (phased or kept back), at most `LIMITS.packages`.
+		 *  Absent: an older agent. */
+		deferred?: string[]
 		/** Before `LIMITS.packages` cut the lists. */
 		counts: { security: number; esmInfra: number; esmApps: number; regular: number }
 		/** When the package lists were last refreshed. */
@@ -338,6 +360,72 @@ export namespace SecurityAudit {
 		list: InstalledPackage[] | null
 	}
 
+	/** The reverse proxy's connection capacity and config. Counts and config values only: no log lines
+	 *  and no client addresses leave the host. */
+	export type ProxySection = {
+		kernel: {
+			fileMax: number | null
+			nrOpen: number | null
+			somaxconn: number | null
+			tcpMaxSynBacklog: number | null
+			localPortRange: { from: number; to: number } | null
+		}
+		/** At most `LIMITS.proxies`; empty means no supported proxy was found. */
+		proxies: ProxyInfo[]
+	}
+
+	export type ProxyInfo = {
+		/** Stable id: `host:nginx`, `k8s:<namespace>/<deployment>`. */
+		key: string
+		kind: EdgeProtocol.ProxyKind
+		source: 'host' | 'kubernetes'
+		version: string | null
+		workerProcesses: number | null
+		workerConnections: number | null
+		/** nginx's `worker_rlimit_nofile`, ingress-nginx's `max-worker-open-files`. */
+		workerRlimitNofile: number | null
+		/** Soft `nofile` limit of a running worker (host only). */
+		fdLimit: number | null
+		capacity: number | null
+		http2: {
+			/** ingress-nginx's `use-http2`; Traefik always serves HTTP/2 over TLS. */
+			enabled: boolean | null
+			/** Host nginx only: every server block listening with `ssl`, at most `LIMITS.proxyServers`. */
+			servers: TlsServer[]
+		}
+		/** Null: the log is unreadable or wasn't collected. */
+		errors: ProxyErrors | null
+		/** Config includes and logs the agent couldn't read (paths only). */
+		unreadableFiles: string[]
+	}
+
+	export type TlsServer = {
+		names: string[]
+		/** The `listen` parameters, e.g. `443 ssl`, `[::]:443 ssl`. */
+		listen: string
+		file: string
+		line: number
+		/** `listen ... http2`, or `http2 on` in the block or inherited from the `http` block. */
+		http2: boolean
+	}
+
+	export type ProxyErrors = {
+		/** Where the next run continues (`NGINX_LOG_CURSOR_REGEX` or `K8S_LOG_CURSOR_REGEX`). */
+		cursor: string | null
+		/** Set when no usable cursor was passed: the start of the `INITIAL_WINDOW_HOURS` read. */
+		windowStart: string | null
+		/** `(24: Too many open files)`: the process's own limit. */
+		tooManyOpenFiles: number
+		/** `(23: Too many open files in system)`: `fs.file-max`. */
+		fileTableOverflow: number
+		/** `worker_connections are not enough`. */
+		workerConnectionsExhausted: number
+		firstAt: string | null
+		lastAt: string | null
+		/** The output cap was hit; the cursor continues where it stopped. */
+		truncated: boolean
+	}
+
 	export interface Report {
 		family: DistroFamily
 		collectedAt: string
@@ -355,6 +443,7 @@ export namespace SecurityAudit {
 		sudo?: SudoSection | null
 		firewall?: FirewallSection | null
 		packages?: PackagesSection | null
+		proxy?: ProxySection | null
 		permissions: PermissionsSection
 		errors: { section: Section; message: string }[]
 	}

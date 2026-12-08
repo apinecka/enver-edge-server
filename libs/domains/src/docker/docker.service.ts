@@ -34,7 +34,7 @@ export class DockerService {
 		await new Promise<void>((resolve, reject) => {
 			this.docker.modem.followProgress(stream, (err: Error | null, output: unknown[] = []) => {
 				if (err) { reject(err); return }
-				const failure = output.find((event): event is { error: unknown } => typeof event === 'object' && event !== null && 'error' in event && !!(event as { error: unknown }).error)
+				const failure = output.find((event): event is { error: unknown } => typeof event === 'object' && event !== null && 'error' in event && !!event.error)
 				if (failure) reject(new DockerTypes.PullFailedError(typeof failure.error === 'string' ? failure.error : JSON.stringify(failure.error)))
 				else resolve()
 			})
@@ -171,7 +171,7 @@ export class DockerService {
 		await this.inspectManaged(name)
 		const container = this.docker.getContainer(name)
 		try {
-			const raw = await container.logs({ stdout: true, stderr: true, tail: tailLines, follow: false }) as unknown as Buffer
+			const raw = await container.logs({ stdout: true, stderr: true, tail: tailLines, follow: false })
 			return this.demuxLogBuffer(raw).split('\n').filter((line) => line.length > 0)
 		} catch (err) {
 			if (this.isNotFound(err)) throw new DockerTypes.ContainerNotFoundError()

@@ -28,7 +28,7 @@ describe('MetricsService', () => {
 		mockOs.uptime.mockReturnValue(12345.6)
 		mockOs.cpus.mockReturnValue([makeCpu(1000, 0)])
 		mockReadFileSync.mockReturnValue('MemTotal:       16000000 kB\nSwapTotal:       2000000 kB\nSwapFree:         500000 kB\n')
-		mockStatfsSync.mockReturnValue({ bsize: 4096, blocks: 1_000_000, bfree: 400_000, bavail: 400_000 } as never)
+		mockStatfsSync.mockReturnValue({ bsize: 4096, blocks: 1_000_000, bfree: 400_000, bavail: 400_000 })
 		service = new MetricsService()
 	})
 

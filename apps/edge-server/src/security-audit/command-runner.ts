@@ -27,11 +27,11 @@ export class CommandRunner {
 				maxBuffer: options.maxBytes,
 				encoding: 'utf8',
 				env: { PATH: SecurityAuditTypes.PROGRAM_DIRS.join(':'), LC_ALL: 'C', LANG: 'C', TZ: 'UTC', SYSTEMD_PAGER: '', SYSTEMD_COLORS: '0' },
-			}, (error, stdout) => {
-				if (!error) return resolve({ stdout, exitCode: 0, truncated: false })
+			}, (error, stdout, stderr) => {
+				if (!error) return resolve({ stdout, stderr, exitCode: 0, truncated: false })
 				const code = (error as NodeJS.ErrnoException & { code?: unknown }).code
-				if (code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return resolve({ stdout, exitCode: null, truncated: true })
-				if (typeof code === 'number') return resolve({ stdout, exitCode: code, truncated: false })
+				if (code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return resolve({ stdout, stderr, exitCode: null, truncated: true })
+				if (typeof code === 'number') return resolve({ stdout, stderr, exitCode: code, truncated: false })
 				reject(new SecurityAuditTypes.SectionUnavailableError(error.killed ? `${program} timed out` : `${program} failed: ${error.message}`))
 			})
 		})
@@ -40,7 +40,7 @@ export class CommandRunner {
 	private async resolve(program: SecurityAuditTypes.Program): Promise<string | null> {
 		if (this.resolved.has(program)) return this.resolved.get(program) ?? null
 		let found: string | null = null
-		for (const dir of SecurityAuditTypes.PROGRAM_DIRS) {
+		for (const dir of SecurityAuditTypes.PROGRAM_DIRS_BY_PROGRAM[program] ?? SecurityAuditTypes.PROGRAM_DIRS) {
 			const candidate = join(dir, program)
 			try {
 				await access(candidate, constants.X_OK)

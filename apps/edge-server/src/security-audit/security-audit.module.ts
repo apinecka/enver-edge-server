@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common'
 
+import { ProxyModule } from '../proxy/proxy.module'
 import { AccountsReader } from './accounts.reader'
 import { CommandRunner } from './command-runner'
 import { AptParser } from './debian/apt.parser'
@@ -17,6 +18,7 @@ import { SshLogParser } from './ssh-log.parser'
 import { SshdConfigParser } from './sshd-config.parser'
 
 @Module({
+	imports: [ProxyModule],
 	providers: [
 		SecurityAuditService,
 		{ provide: HostFs, useValue: new HostFs() },

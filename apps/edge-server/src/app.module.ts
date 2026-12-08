@@ -10,6 +10,7 @@ import { toDockerOptions, toKubernetesOptions } from './edge-server-options'
 import { InstanceLocator } from './instance-locator'
 import { JobProcessorModule } from './job-processor/job-processor.module'
 import { MetricsService } from './metrics/metrics.service'
+import { ProxyModule } from './proxy/proxy.module'
 import { SelfUpdateService } from './self-update/self-update.service'
 import { SelfUpdateTypes } from './self-update/self-update.types'
 import { SettingsClient } from './settings-client'
@@ -28,6 +29,7 @@ export class AppModule {
 				DockerModule.forRoot(toDockerOptions(initialSettings)),
 				KubernetesModule.forRoot(toKubernetesOptions(initialSettings)),
 				JobProcessorModule,
+				ProxyModule,
 			],
 			controllers: [AppController],
 			providers: [
