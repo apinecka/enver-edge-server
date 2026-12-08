@@ -32,6 +32,17 @@ log "Bundling Node.js v$NODE_VERSION ($DEB_ARCH)"
 mkdir -p "$stage/$install_dir/node/bin"
 cp "$NODE_BIN" "$stage/$install_dir/node/bin/node"
 
+# Node.js links libatomic.so.1, which minimal servers lack and a self-update (no root) can't install.
+# The binary finds the bundled copy itself (RUNPATH), since an older installed launcher starts it.
+command -v patchelf >/dev/null || die "patchelf is required (apt-get install patchelf)"
+libatomic="$(find_libatomic)"
+log "Bundling $libatomic"
+mkdir -p "$stage/$install_dir/node/lib"
+cp "$libatomic" "$stage/$install_dir/node/lib/libatomic.so.1"
+patchelf --set-rpath '$ORIGIN/../lib' "$stage/$install_dir/node/bin/node"
+[ "$(patchelf --print-rpath "$stage/$install_dir/node/bin/node")" = '$ORIGIN/../lib' ] || die "RUNPATH of the bundled node was not set"
+"$stage/$install_dir/node/bin/node" --version >/dev/null || die "the bundled node does not run"
+
 cat >"$stage/DEBIAN/control" <<EOF
 Package: $pkg_name
 Version: $version

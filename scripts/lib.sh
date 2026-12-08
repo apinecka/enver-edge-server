@@ -67,6 +67,20 @@ ensure_node_runtime() {
 	esac
 }
 
+# Prints the real file of the build machine's libatomic.so.1 for the target architecture. Node.js 26
+# links it, minimal servers lack it, and a self-update can't install packages.
+find_libatomic() {
+	local tag lib
+	case "$DEB_ARCH" in
+	amd64) tag="x86-64" ;;
+	arm64) tag="AArch64" ;;
+	*) die "unsupported architecture: $DEB_ARCH" ;;
+	esac
+	lib="$(ldconfig -p 2>/dev/null | awk -v t="$tag" '/libatomic\.so\.1 / && index($0, t) { print $NF; exit }')"
+	[ -n "$lib" ] && [ -f "$lib" ] || die "libatomic.so.1 ($DEB_ARCH) not found on the build machine (apt-get install libatomic1)"
+	readlink -f "$lib"
+}
+
 build() {
 	local version="$1"
 	log "Building edge-server $version"

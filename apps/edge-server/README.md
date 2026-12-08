@@ -105,7 +105,7 @@ The systemd unit passes this file via `EnvironmentFile=`, so systemd (as root) r
 
 ## Building & packaging
 
-The app bundles with Webpack via the NestJS CLI (`apps/edge-server/webpack.config.mjs` produces `main.js` and `launcher.js`, unminified). The packaging scripts in `scripts/` bundle the official Node.js runtime (checked against its published SHA-256), so the target machine needs no Node.js:
+The app bundles with Webpack via the NestJS CLI (`apps/edge-server/webpack.config.mjs` produces `main.js` and `launcher.js`, unminified). The packaging scripts in `scripts/` bundle the official Node.js runtime (checked against its published SHA-256), so the target machine needs no Node.js. On Linux the `.deb` also carries `libatomic.so.1` in `node/lib` (copied from the build machine) and sets the binary's RUNPATH to `$ORIGIN/../lib` with `patchelf`, so a minimal server needs no `libatomic1` package (build machines need `patchelf` and `libatomic1`):
 
 ```bash
 npm ci
