@@ -3,6 +3,8 @@ import { EdgeProtocol, SecurityAudit } from '@enver/edge-protocol'
 export namespace ProxyTypes {
 	export const PROC_DIR = '/proc'
 	export const FILE_NR = '/proc/sys/fs/file-nr'
+	/** From here on a file-max is "no limit" (the kernel reports LONG_MAX). */
+	export const UNLIMITED_FILE_MAX = BigInt(2) ** BigInt(62)
 	export const FILE_MAX = '/proc/sys/fs/file-max'
 	export const NR_OPEN = '/proc/sys/fs/nr_open'
 	export const SOMAXCONN = '/proc/sys/net/core/somaxconn'

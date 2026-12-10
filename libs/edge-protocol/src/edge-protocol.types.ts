@@ -384,7 +384,8 @@ export namespace EdgeProtocol {
 	}
 
 	export type ConnectionsSample = {
-		fileHandles: { allocated: number; max: number } | null
+		/** `max` null = the system has no real limit. */
+		fileHandles: { allocated: number; max: number | null } | null
 		/** At most `SecurityAudit.LIMITS.proxies`. */
 		proxies: ProxySample[]
 	}

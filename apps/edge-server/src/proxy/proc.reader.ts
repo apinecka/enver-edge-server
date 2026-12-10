@@ -11,11 +11,15 @@ import { ProxyTypes } from './proxy.types'
 export class ProcReader {
 	constructor(private readonly fs: HostFs) {}
 
-	async fileHandles(): Promise<{ allocated: number; max: number } | null> {
+	/** `max` is null when the kernel reports no real limit (file-max is LONG_MAX on modern systems). */
+	async fileHandles(): Promise<{ allocated: number; max: number | null } | null> {
 		const text = await this.readText(ProxyTypes.FILE_NR)
-		const fields = text?.trim().split(/\s+/).map(Number)
-		if (!fields || fields.length < 3 || !Number.isFinite(fields[0]) || !Number.isFinite(fields[2])) return null
-		return { allocated: fields[0], max: fields[2] }
+		const fields = text?.trim().split(/\s+/)
+		if (!fields || fields.length < 3 || !/^\d+$/.test(fields[0]) || !/^\d+$/.test(fields[2])) return null
+		const allocated = Number(fields[0])
+		const max = BigInt(fields[2])
+		if (!Number.isSafeInteger(allocated)) return null
+		return { allocated, max: max >= ProxyTypes.UNLIMITED_FILE_MAX ? null : Number(max) }
 	}
 
 	async kernel(): Promise<ProxyTypes.KernelLimits> {

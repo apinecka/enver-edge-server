@@ -1,6 +1,7 @@
 {
   "compilerOptions": {
     "module": "commonjs",
+    "moduleResolution": "node10",
     "declaration": true,
     "removeComments": true,
     "emitDecoratorMetadata": true,
@@ -9,14 +10,17 @@
     "target": "ES2023",
     "sourceMap": true,
     "outDir": "./dist",
-    "baseUrl": "./",
     "incremental": true,
     "forceConsistentCasingInFileNames": true,
     "skipLibCheck": true,
     "useUnknownInCatchVariables": true,
+    "strict": false,
+    "esModuleInterop": false,
+    "ignoreDeprecations": "6.0",
+    "types": ["node", "jest"],
     "paths": {
-      "@enver/domains/*": ["libs/domains/src/*"],
-      "@enver/edge-protocol": ["libs/edge-protocol/src/index"]
+      "@enver/domains/*": ["./libs/domains/src/*"],
+      "@enver/edge-protocol": ["./libs/edge-protocol/src/index"]
     }
   },
   "exclude": ["node_modules", "dist"]

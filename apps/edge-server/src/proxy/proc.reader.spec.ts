@@ -57,10 +57,15 @@ describe('ProcReader', () => {
 			await file('proc/sys/fs/file-max', '9223372036854775807\n')
 			await file('proc/sys/net/core/somaxconn', '4096\n')
 			await file('proc/sys/net/ipv4/ip_local_port_range', '32768\t60999\n')
-			await expect(reader.fileHandles()).resolves.toEqual({ allocated: 3456, max: 9223372036854775807 })
+			await expect(reader.fileHandles()).resolves.toEqual({ allocated: 3456, max: null })
 			await expect(reader.kernel()).resolves.toEqual({
 				fileMax: 9223372036854775807, nrOpen: null, somaxconn: 4096, tcpMaxSynBacklog: null, localPortRange: { from: 32768, to: 60999 },
 			})
+		})
+
+		it('keeps a real file-max', async () => {
+			await file('proc/sys/fs/file-nr', '3456\t0\t808000\n')
+			await expect(reader.fileHandles()).resolves.toEqual({ allocated: 3456, max: 808000 })
 		})
 
 		it('has no file handles without /proc', async () => {
